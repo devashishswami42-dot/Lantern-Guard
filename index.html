@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Lantern Guard</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#14233b;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;font-family:system-ui,sans-serif}
+canvas{width:min(100vw,177.78vh);aspect-ratio:16/9}
+</style></head><body><canvas id="c" width="640" height="360"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const SDK=window.PokiSDK;
+let ready=false,state='start',busy=false,playing=false,muted=false,ac;
+let p,foes,score,best=0,spawn,revived,last=0;
+const keys={},touch=matchMedia('(pointer:coarse)').matches;
+try{best=+localStorage.getItem('lg_best')||0}catch(e){}
+
+function sdkStart(){if(!playing){playing=true;SDK&&SDK.gameplayStart()}}
+function sdkStop(){if(playing){playing=false;SDK&&SDK.gameplayStop()}}
+function beep(f){if(muted||!ac)return;const o=ac.createOscillator(),v=ac.createGain();o.frequency.value=f;v.gain.value=.05;o.connect(v);v.connect(ac.destination);o.start();o.stop(ac.currentTime+.07)}
+function reset(){p={x:320,dir:1,hp:5,hit:0,cool:0,inv:0};foes=[];score=0;spawn=1;revived=false}
+function resume(){state='play';sdkStart()}
+
+async function breakThen(fn){
+  busy=true;muted=true;
+  try{if(SDK)await SDK.commercialBreak()}catch(e){}
+  busy=false;muted=false;fn();
+}
+async function revive(){
+  busy=true;muted=true;let ok=false;
+  try{if(SDK)ok=await SDK.rewardedBreak()}catch(e){}
+  busy=false;muted=false;
+  if(ok){revived=true;p.hp=3;p.inv=2;foes=[];beep(880);resume()}
+}
+function strike(){if(p.cool>0)return;p.cool=.3;p.hit=.15;beep(300)}
+
+function press(a){
+  if(busy||!ready)return;
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  if(state==='start'){reset();resume()}
+  if(state==='play'){
+    if(a==='pause'){state='pause';sdkStop()}
+    if(a==='hit')strike();
+  }else if(state==='pause'&&a==='pause')breakThen(resume);
+}
+const map={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',j:'hit',ArrowUp:'hit',Escape:'pause',' ':'pause'};
+addEventListener('keydown',e=>{const a=map[e.key];if(!a)return;e.preventDefault();keys[a]=true;if(!e.repeat)press(a)});
+addEventListener('keyup',e=>keys[map[e.key]]=false);
+addEventListener('wheel',e=>e.preventDefault(),{passive:false});
+
+const B={l:[55,315],r:[145,315],hit:[575,315],pause:[610,30]};
+const held={};
+const over={again:[200,205,240,52],rev:[200,268,240,44]};
+const inside=(x,y,[a,b,w,h])=>x>a&&x<a+w&&y>b&&y<b+h;
+c.addEventListener('pointerdown',e=>{
+  const r=c.getBoundingClientRect(),x=(e.clientX-r.left)*640/r.width,y=(e.clientY-r.top)*360/r.height;
+  if(busy||!ready)return;
+  if(state==='over'){
+    if(inside(x,y,over.again))breakThen(()=>{reset();resume()});
+    else if(!revived&&inside(x,y,over.rev))revive();
+    return;
+  }
+  if(state==='pause')return press('pause');
+  let a=Object.keys(B).find(k=>Math.hypot(x-B[k][0],y-B[k][1])<42);
+  if(!touch&&a!=='pause')a='hit';
+  if(a){held[e.pointerId]=a;keys[a]=true}
+  press(a);
+});
+const up=e=>{const a=held[e.pointerId];if(a)keys[a]=false;delete held[e.pointerId]};
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play')press('pause')});
+
+function update(dt){
+  const m=(keys.r?1:0)-(keys.l?1:0);
+  if(m){p.dir=m;p.x=Math.max(20,Math.min(620,p.x+m*210*dt))}
+  p.cool-=dt;p.hit-=dt;p.inv-=dt;spawn-=dt;
+  if(spawn<=0){const left=Math.random()<.5;foes.push({x:left?-20:660,v:60+Math.min(score*2,110)+Math.random()*30});spawn=Math.max(.5,1.6-score*.03)}
+  for(const f of foes){
+    const d=p.x-f.x;f.x+=Math.sign(d)*f.v*dt;
+    if(p.hit>0&&Math.abs(d)<62&&-d*p.dir>-10){f.dead=true;score++;beep(620)}
+    else if(Math.abs(d)<18&&p.inv<=0){p.hp--;p.inv=1;f.dead=true;beep(110)}
+  }
+  foes=foes.filter(f=>!f.dead);
+  if(p.hp<=0){state='over';for(const k in keys)keys[k]=false;sdkStop();
+    if(score>best){best=score;try{localStorage.setItem('lg_best',best)}catch(e){}}}
+}
+function man(x,dir,col,swing){
+  g.strokeStyle=col;g.lineWidth=5;g.lineCap='round';
+  const s=Math.sin(performance.now()/90+x/20)*8;
+  g.beginPath();g.arc(x,222,11,0,7);
+  g.moveTo(x,233);g.lineTo(x,265);g.lineTo(x-9+s,292);g.moveTo(x,265);g.lineTo(x+9-s,292);
+  g.moveTo(x,243);g.lineTo(x+dir*18,swing?240:256);
+  g.lineTo(x+dir*(swing?55:30),swing?236:232);g.stroke();
+}
+function text(t,x,y,s,col='#fff'){g.fillStyle=col;g.font='bold '+s+'px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,x,y)}
+function btn([x,y,w,h],col,t){g.fillStyle=col;g.fillRect(x,y,w,h);text(t,x+w/2,y+h/2,20)}
+function draw(){
+  g.fillStyle='#14233b';g.fillRect(0,0,640,360);
+  g.fillStyle='#2b4263';g.fillRect(0,292,640,68);
+  g.fillStyle='#ffc857';g.beginPath();g.arc(320,70,26,0,7);g.fill();
+  if(p){
+    if(p.inv<=0||Math.floor(p.inv*10)%2)man(p.x,p.dir,'#ffc857',p.hit>0);
+    for(const f of foes)man(f.x,f.x<p.x?1:-1,'#ff6b6b');
+    text('♥'.repeat(Math.max(p.hp,0)),70,28,22,'#ff6b6b');
+    text('Score '+score+'   Best '+best,320,28,18);
+  }
+  if(state==='play'){
+    text('II',...B.pause,22);
+    if(touch)for(const[k,t]of[['l','◀'],['r','▶'],['hit','⚔']]){g.fillStyle='#ffffff22';g.beginPath();g.arc(...B[k],36,0,7);g.fill();text(t,...B[k],26)}
+  }
+  if(state==='start'){text('Lantern Guard',320,130,44,'#ffc857');text(touch?'Tap to start.  ◀ ▶ move, ⚔ strike':'Press J or click to strike.  A / D move, Esc pause',320,185,18)}
+  if(state==='pause'){text('Paused',320,150,36);text(touch?'Tap to continue':'Press Esc or click to continue',320,195,18)}
+  if(state==='over'){text('The lantern fell',320,120,34);text('You stopped '+score+' raiders',320,165,18);
+    btn(over.again,'#2e9e56','Play again');if(!revived)btn(over.rev,'#7b4fd6','🎬 Watch ad to revive')}
+}
+function loop(t){const dt=Math.min((t-last)/1000,.05);last=t;if(state==='play')update(dt);draw();requestAnimationFrame(loop)}
+function boot(){ready=true;SDK&&SDK.gameLoadingFinished();requestAnimationFrame(loop)}
+SDK?SDK.init().then(boot).catch(boot):boot();
+</script></body></html>
